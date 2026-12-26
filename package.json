@@ -1,0 +1,24 @@
+{
+  "name": "krikbuzz-live",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env server/main.mjs",
+    "dev": "node --env-file-if-exists=.env server/main.mjs",
+    "demo": "node --env-file-if-exists=.env scripts/demo.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "load": "node scripts/load.mjs",
+    "build": "node --check server/main.mjs && node --check server/ai.mjs && node --check server/auth.mjs && node --check server/cricketdata.mjs && node --check server/db.mjs && node --check server/rate-limit.mjs && node --check server/websocket.mjs && node --check shared/rules.mjs && node --check scripts/load.mjs && node --check client/app.js",
+    "keys": "node scripts/keys.mjs"
+  },
+  "optionalDependencies": {
+    "pg": "^8.13.1",
+    "argon2": "^0.41.1",
+    "web-push": "^3.6.7",
+    "redis": "^4.7.0"
+  }
+}

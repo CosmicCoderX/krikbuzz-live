@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="Krikbuzz Live">
+  <defs>
+    <clipPath id="kb-ball">
+      <circle cx="256" cy="256" r="244"/>
+    </clipPath>
+    <linearGradient id="kb-seam" x1="20" y1="400" x2="492" y2="112" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0EA371"/>
+      <stop offset="50%" stop-color="#10B981"/>
+      <stop offset="100%" stop-color="#34D399"/>
+    </linearGradient>
+    <radialGradient id="kb-shade" cx="35%" cy="28%" r="72%">
+      <stop offset="0%" stop-color="#131B2E"/>
+      <stop offset="65%" stop-color="#0B0F19"/>
+      <stop offset="100%" stop-color="#070A12"/>
+    </radialGradient>
+  </defs>
+  <circle cx="256" cy="256" r="244" fill="url(#kb-shade)"/>
+  <g clip-path="url(#kb-ball)">
+    <path d="M 10 412 C 62 325, 134 276, 194 268 L 210 294 L 231 185 L 269 327 L 291 217 L 308 242 C 370 232, 438 182, 502 98"
+          fill="none" stroke="url(#kb-seam)" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <circle cx="256" cy="256" r="243" fill="none" stroke="#1E293B" stroke-width="3"/>
+</svg>

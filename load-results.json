@@ -1,0 +1,19 @@
+{
+  "clients": 50,
+  "durationMs": 35828,
+  "initialSeq": 1,
+  "finalSeq": 14,
+  "liveSamples": 620,
+  "replayed": 30,
+  "minClientSeen": 13,
+  "missingClients": 0,
+  "sequenceErrors": [],
+  "latencyMs": {
+    "min": 18,
+    "average": 240.31129032258065,
+    "p95": 459,
+    "p99": 460,
+    "max": 461
+  },
+  "pass": true
+}
