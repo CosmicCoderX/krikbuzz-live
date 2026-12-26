@@ -126,7 +126,9 @@ test("Two WebSocket hubs fan out live events via Redis without duplicates",async
  wsA.addEventListener("message",ev=>msgsA.push(JSON.parse(ev.data)));
  wsB.addEventListener("message",ev=>msgsB.push(JSON.parse(ev.data)));
 
- hubA.publish({type:"chat",matchId:"demo",id:"c-99",text:"Cross-instance hello"});
+ const event={type:"chat",matchId:"demo",id:"c-99",eventId:"persisted-event-99",text:"Cross-instance hello"};
+ // Each process has a DB poller, so both can publish the same persisted row.
+ hubA.publish(event);hubB.publish(event);
  await new Promise(r=>setTimeout(r,40));
 
  assert.equal(msgsA.length,1);

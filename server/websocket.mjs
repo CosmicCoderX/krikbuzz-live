@@ -10,10 +10,12 @@ export async function createRedisBus({enabled=process.env.REDIS_ENABLED==="true"
  let pub,sub,closed=false,connected=false;
  try{
   const factory=redisFactory||(await import("redis")).createClient;
-  pub=factory({url});
-  sub=pub.duplicate?pub.duplicate():factory({url});
+  const clientOptions=redisFactory?{url}:{url,socket:{connectTimeout:1500,reconnectStrategy:retries=>retries<4?Math.min(100*2**retries,1000):false}};
+  pub=factory(clientOptions);
+  sub=pub.duplicate?pub.duplicate():factory(clientOptions);
   pub.on?.("error",onError);
   sub.on?.("error",onError);
+  for(const client of [pub,sub]){client.on?.("reconnecting",()=>{connected=false});client.on?.("end",()=>{connected=false});client.on?.("ready",()=>{if(pub.isReady!==undefined&&sub.isReady!==undefined)connected=pub.isReady&&sub.isReady})}
   await Promise.all([pub.connect(),sub.connect()]);
   await sub.subscribe(channel,raw=>{
    if(closed)return;
@@ -32,7 +34,7 @@ export async function createRedisBus({enabled=process.env.REDIS_ENABLED==="true"
    publish(event){
     if(closed||!connected)return;
     const payload=JSON.stringify({instanceId,event});
-    Promise.resolve(pub.publish(channel,payload)).catch(onError);
+    try{Promise.resolve(pub.publish(channel,payload)).catch(onError)}catch(e){onError(e)}
    },
    async close(){
     if(closed)return;
@@ -49,10 +51,11 @@ export async function createRedisBus({enabled=process.env.REDIS_ENABLED==="true"
 }
 
 export function hub(server,db,originAllowed,options={}){
- const clients=new Set();let closed=false,bus={mode:"single-instance",connected:false,publish(){},close:async()=>{}};
+ const clients=new Set(),seenEvents=new Map();let closed=false,bus={mode:"single-instance",connected:false,publish(){},close:async()=>{}};
  function send(c,obj){if(c.socket.destroyed||c.socket.writableLength>1024*1024){c.socket.destroy();return false}return c.socket.write(frame(1,JSON.stringify(obj))),true}
  function ball(c,b){if(b.seq<=c.last)return;if(c.replaying){c.buffer.set(b.seq,b);if(c.buffer.size>10000)c.socket.destroy();return}if(b.seq!==c.last+1){c.socket.destroy();return}if(send(c,b))c.last=b.seq}
- function deliverLocal(e){for(const c of clients){if(e.type!=="matches_update"&&String(e.matchId||"demo")!==c.matchId)continue;if(e.type==="ball")ball(c,e);else if(!c.replaying)send(c,e)}}
+ function remember(e){const key=e.eventId?"event:"+e.eventId:e.type==="chat"&&e.id?"chat:"+e.id:e.type==="ball"?"ball:"+String(e.matchId||"demo")+":"+e.seq:null;if(!key)return true;const now=Date.now();for(const [id,time] of seenEvents){if(time>=now-60000)break;seenEvents.delete(id)}if(seenEvents.has(key))return false;seenEvents.set(key,now);while(seenEvents.size>20000)seenEvents.delete(seenEvents.keys().next().value);return true}
+ function deliverLocal(e){if(!remember(e))return;for(const c of clients){if(e.type!=="matches_update"&&String(e.matchId||"demo")!==c.matchId)continue;if(e.type==="ball")ball(c,e);else if(!c.replaying)send(c,e)}}
  function publish(e){deliverLocal(e);if(!closed)bus.publish(e)}
  const busReady=options.redisEnabled===false?Promise.resolve(bus):createRedisBus({
   enabled:options.redisEnabled??process.env.REDIS_ENABLED==="true",
@@ -73,5 +76,5 @@ export function hub(server,db,originAllowed,options={}){
  socket.on("data",receive);if(head.length)receive(head);void replay(c,since)
  }catch{socket.destroy()}});
  const timer=setInterval(()=>{for(const c of clients){if(!c.alive){c.socket.destroy();continue}c.alive=false;c.socket.write(frame(9,Buffer.from("ping")))}},20000);timer.unref();
- return {publish,deliverLocal,ready:busReady,mode:()=>bus.mode,redisConnected:()=>bus.connected,count:()=>clients.size,close:async()=>{closed=true;clearInterval(timer);for(const c of clients)c.socket.destroy();clients.clear();await bus.close()}};
+ return {publish,deliverLocal,ready:busReady,mode:()=>bus.connected?bus.mode:"single-instance",redisConnected:()=>bus.connected,count:()=>clients.size,close:async()=>{closed=true;clearInterval(timer);for(const c of clients)c.socket.destroy();clients.clear();await bus.close()}};
 }

@@ -31,7 +31,7 @@ function originAllowed(req){const origin=req.headers.origin;if(!origin)return tr
 const limits=new Map();
 function rateLimit(key,max,ms){if(!allowWithinWindow(limits,key,max,ms))throw httpError(429,"Too many requests. Try again shortly.")}
 async function user(req,required=true){const id=identity(req.headers.authorization);const u=id?await db.read(c=>one(c,"SELECT * FROM users WHERE id=?",id)):null;if(required&&!u)throw httpError(401,"Please sign in.");return u}
-const event=async(c,data)=>c.run("INSERT INTO events(id,data,created) VALUES (?,?,?)",randomUUID(),JSON.stringify({matchId:"demo",...data}),Date.now());
+const event=async(c,data)=>{const eventId=randomUUID();return c.run("INSERT INTO events(id,data,created) VALUES (?,?,?)",eventId,JSON.stringify({matchId:"demo",...data,eventId}),Date.now())};
 async function tick(force=false, outcome){
  if(!simulatorEnabled)return null;
  if(activeTick)return null;activeTick=true;

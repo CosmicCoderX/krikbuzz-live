@@ -10,6 +10,7 @@ flowchart LR
   Sim[Demo ball simulator] --> DB
   DB -->|sequenced balls and events| Fanout[Poller and event fan-out]
   Fanout --> Hub
+  Hub <-->|Redis Pub/Sub| Redis[(Redis channel)]
   Worker[Async AI worker] --> Gemini[Gemini or Groq]
   Worker --> DB
   Cricket[CricketData API] --> Poller[Live match poller]
@@ -17,11 +18,11 @@ flowchart LR
   API --> Worker
 ```
 
-The API listens on one Node process. The demo simulator commits a delivery and its updated state in a single database transaction. A separate poller reads committed ball rows in sequence order and publishes them before commentary events. AI work runs in a background queue and cannot delay delivery persistence or WebSocket fan-out. The CricketData adapter supplies current scorecard snapshots; it does not fabricate ball-by-ball data.
+Each app process runs an HTTP API and a local WebSocket hub. With Redis enabled, each hub publishes outgoing events to a shared Redis Pub/Sub channel and forwards messages from other instances to its connected clients. Every durable event carries its database event ID, so a hub suppresses a duplicate when multiple instances' database pollers publish the same row. The hub ignores its own Redis echo. If Redis is disabled or fails during startup, the process falls back to local fan-out and reports its mode through the admin API. AI work runs in a background queue and cannot delay delivery persistence or WebSocket fan-out. The CricketData adapter supplies current scorecard snapshots; it does not fabricate ball-by-ball data.
 
 ## Reconnect and delivery ordering
 
-Each demo delivery has a per-match integer `seq`, protected by the database transaction. A WebSocket client connects with `matchId` and its last received `since` value. The server captures a replay boundary, streams every stored ball in `(since, boundary]` in ascending order, and temporarily buffers newly published live balls. After replay it flushes that buffer by sequence, drops duplicates, and closes a connection if it detects a gap. Clients persist their last sequence and reconnect with it. WebSocket ping/pong checks dead peers; closed sockets are removed from the hub set.
+Each demo delivery has a per-match integer `seq`, protected by the database transaction. A WebSocket client connects with `matchId` and its last received `since` value. The server captures a replay boundary, streams every stored ball in `(since, boundary]` in ascending order, and temporarily buffers newly published live balls. After replay it flushes that buffer by sequence, drops duplicates, and closes a connection if it detects a gap. Redis transports the live event between hubs; persisted events retain their event ID across instances to avoid duplicate chat and notification delivery. Clients persist their last sequence and reconnect with it. WebSocket ping/pong checks dead peers; closed sockets are removed from the hub set.
 
 The API `GET /api/matches/:id/balls?since=n` returns stored rows with `seq > n` in ascending order. The live CricketData snapshot has no ball sequence because the provider plan does not supply ball-by-ball events.
 
@@ -52,4 +53,4 @@ For Ask the match, the server calculates player and match statistics from `match
 
 ## Scaling toward 100,000 fans
 
-The current hub is a single-process implementation. At larger scale, run multiple stateless API/hub instances behind a load balancer, use Redis Pub/Sub (or Redis Streams when durable consumer offsets are needed) to fan out committed events to each instance, and use PostgreSQL as the shared source of truth. Keep replay reads paginated and indexed by `(match_id, seq)`, cap per-socket buffered bytes, and close persistently slow consumers. Horizontal scaling should also split AI workers from API instances and apply provider quotas centrally. Redis-backed fan-out is a planned good-to-have, not an implemented feature in this build.
+Redis-backed hub fan-out is implemented and covered by a two-hub test with a mocked Redis broker, including duplicate publication and startup-failure fallback. The app still uses database polling on each instance, so PostgreSQL is the shared source of truth for replay and events. For larger fan counts, run API/hub instances behind a load balancer, retain the Redis bus, and consider Redis Streams if durable consumer offsets are needed. Keep replay reads paginated and indexed by `(match_id, seq)`, cap per-socket buffered bytes, and close persistently slow consumers. Split AI workers from API instances and apply provider quotas centrally. The local 50-client load test does not verify a production Redis deployment or a 100,000-client scale target.
