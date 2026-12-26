@@ -1,12 +1,68 @@
-import {createHash} from "node:crypto";
+import {createHash,randomUUID} from "node:crypto";
 import {one,parse} from "./db.mjs";
 const MAGIC="258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+const DEFAULT_CHANNEL="krikbuzz:ws:events";
+
 function frame(op,payload){const d=Buffer.isBuffer(payload)?payload:Buffer.from(payload);let h;if(d.length<126){h=Buffer.from([0x80|op,d.length])}else if(d.length<65536){h=Buffer.alloc(4);h[0]=0x80|op;h[1]=126;h.writeUInt16BE(d.length,2)}else{h=Buffer.alloc(10);h[0]=0x80|op;h[1]=127;h.writeBigUInt64BE(BigInt(d.length),2)}return Buffer.concat([h,d])}
-export function hub(server,db,originAllowed){
- const clients=new Set();let closed=false;
+
+export async function createRedisBus({enabled=process.env.REDIS_ENABLED==="true",url=process.env.REDIS_URL,channel=process.env.REDIS_CHANNEL||DEFAULT_CHANNEL,instanceId=randomUUID(),onMessage,onError=e=>console.error("[redis]",String(e?.message||e)),redisFactory}={}){
+ if(!enabled||!url)return {mode:"single-instance",connected:false,instanceId,channel,publish(){},close:async()=>{}};
+ let pub,sub,closed=false,connected=false;
+ try{
+  const factory=redisFactory||(await import("redis")).createClient;
+  pub=factory({url});
+  sub=pub.duplicate?pub.duplicate():factory({url});
+  pub.on?.("error",onError);
+  sub.on?.("error",onError);
+  await Promise.all([pub.connect(),sub.connect()]);
+  await sub.subscribe(channel,raw=>{
+   if(closed)return;
+   try{
+    const env=JSON.parse(raw);
+    if(!env||env.instanceId===instanceId||!env.event)return;
+    onMessage?.(env.event);
+   }catch(e){onError(e)}
+  });
+  connected=true;
+  return {
+   mode:"redis",
+   connected:true,
+   instanceId,
+   channel,
+   publish(event){
+    if(closed||!connected)return;
+    const payload=JSON.stringify({instanceId,event});
+    Promise.resolve(pub.publish(channel,payload)).catch(onError);
+   },
+   async close(){
+    if(closed)return;
+    closed=true;connected=false;
+    try{await sub.unsubscribe(channel)}catch{}
+    await Promise.allSettled([sub.quit?.(),pub.quit?.()]);
+   }
+  };
+ }catch(e){
+  onError(Error("Redis fan-out unavailable, falling back to single-instance hub: "+String(e?.message||e)));
+  await Promise.allSettled([sub?.quit?.(),pub?.quit?.()]);
+  return {mode:"single-instance",connected:false,instanceId,channel,publish(){},close:async()=>{}};
+ }
+}
+
+export function hub(server,db,originAllowed,options={}){
+ const clients=new Set();let closed=false,bus={mode:"single-instance",connected:false,publish(){},close:async()=>{}};
  function send(c,obj){if(c.socket.destroyed||c.socket.writableLength>1024*1024){c.socket.destroy();return false}return c.socket.write(frame(1,JSON.stringify(obj))),true}
  function ball(c,b){if(b.seq<=c.last)return;if(c.replaying){c.buffer.set(b.seq,b);if(c.buffer.size>10000)c.socket.destroy();return}if(b.seq!==c.last+1){c.socket.destroy();return}if(send(c,b))c.last=b.seq}
- function publish(e){for(const c of clients){if(e.type!=="matches_update"&&String(e.matchId||"demo")!==c.matchId)continue;if(e.type==="ball")ball(c,e);else if(!c.replaying)send(c,e)}}
+ function deliverLocal(e){for(const c of clients){if(e.type!=="matches_update"&&String(e.matchId||"demo")!==c.matchId)continue;if(e.type==="ball")ball(c,e);else if(!c.replaying)send(c,e)}}
+ function publish(e){deliverLocal(e);if(!closed)bus.publish(e)}
+ const busReady=options.redisEnabled===false?Promise.resolve(bus):createRedisBus({
+  enabled:options.redisEnabled??process.env.REDIS_ENABLED==="true",
+  url:options.redisUrl??process.env.REDIS_URL,
+  channel:options.redisChannel??process.env.REDIS_CHANNEL??DEFAULT_CHANNEL,
+  instanceId:options.instanceId,
+  redisFactory:options.redisFactory,
+  onError:options.onError,
+  onMessage:deliverLocal
+ }).then(b=>{if(closed){void b.close();return bus}bus=b;return b});
  async function replay(c,since){try{const boundary=c.matchId==="demo"?await db.read(async d=>(await one(d,"SELECT seq FROM match_state WHERE id=?","demo")).seq):0;if(since>boundary){c.socket.destroy();return}let cursor=since;while(cursor<boundary&&!c.socket.destroyed){const rows=await db.read(d=>d.all("SELECT data FROM balls WHERE match_id=? AND seq>? AND seq<=? ORDER BY seq LIMIT 512",c.matchId,cursor,boundary));if(!rows.length)throw Error("Missing replay records");for(const r of rows){const b=parse(r.data);if(b.seq!==cursor+1)throw Error("Replay gap");if(!send(c,b))return;cursor=b.seq;c.last=cursor}if(c.socket.writableLength>128*1024)await new Promise(r=>setTimeout(r,20))}
  if(c.socket.destroyed)return;c.replaying=false;for(const b of [...c.buffer.values()].sort((a,b)=>a.seq-b.seq))ball(c,b);c.buffer.clear();send(c,{type:"ready",seq:c.last,matchId:c.matchId});
  }catch{c.socket.destroy()}}
@@ -17,6 +73,5 @@ export function hub(server,db,originAllowed){
  socket.on("data",receive);if(head.length)receive(head);void replay(c,since)
  }catch{socket.destroy()}});
  const timer=setInterval(()=>{for(const c of clients){if(!c.alive){c.socket.destroy();continue}c.alive=false;c.socket.write(frame(9,Buffer.from("ping")))}},20000);timer.unref();
- return {publish,count:()=>clients.size,close:()=>{closed=true;clearInterval(timer);for(const c of clients)c.socket.destroy();clients.clear()}};
+ return {publish,deliverLocal,ready:busReady,mode:()=>bus.mode,redisConnected:()=>bus.connected,count:()=>clients.size,close:async()=>{closed=true;clearInterval(timer);for(const c of clients)c.socket.destroy();clients.clear();await bus.close()}};
 }
-

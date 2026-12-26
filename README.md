@@ -17,6 +17,7 @@ Without a `DATABASE_URL`, development uses SQLite under `data/`. Production requ
 - `MATCH_PROVIDER=auto` keeps the demo match and adds a live CricketData match when available. `simulator` disables provider polling; `cricketdata` requires `CRICKETDATA_API_KEY`. `CRICKETDATA_MATCH_ID` optionally selects a match. `CRICKETDATA_POLL_INTERVAL_MS` defaults to 30 minutes to fit low-quota plans.
 - Gemini is selected by default using `GEMINI_API_KEY`; Groq is available with `AI_PROVIDER=groq` and `GROQ_API_KEY`. Provider calls stay on the server. Chat has a deterministic abusive-language fallback when AI is unavailable or exceeds its 900 ms moderation timeout.
 - Supabase is used as PostgreSQL: set `DATABASE_URL` to the Supabase database connection string. Do not put the service-role key or database URL in browser code.
+- **Redis multi-instance WebSocket fan-out (optional):** set `REDIS_ENABLED=true` and `REDIS_URL=redis://...` (optional `REDIS_CHANNEL`, default `krikbuzz:ws:events`) to publish live WebSocket events across multiple server instances via Redis Pub/Sub. Each instance stamps envelopes with a unique `instanceId` to suppress self-echo duplicates, and gracefully falls back to the single-instance in-memory hub if Redis is disabled or unavailable. `/api/admin` reports `wsFanout` (`"redis"` or `"single-instance"`) and `redisConnected`.
 
 ## Test accounts
 
@@ -32,7 +33,7 @@ The isolated contract test creates `fan@local.test` / `ExamplePassword123!` and 
 - [x] Commentary generated asynchronously from delivery facts; verified fallback line on provider failure.
 - [x] Match Q&A computes answer facts from stored match state; AI only classifies intent, and unsupported questions are refused.
 - [x] Responsive UI with loading, error, offline, and empty states; keyboard focus and live chat announcements.
-- [ ] Redis-backed multi-instance WebSocket fan-out (good-to-have; single-instance hub is implemented).
+- [x] Redis-backed multi-instance WebSocket fan-out (`REDIS_ENABLED=true` + `REDIS_URL`) with self-echo suppression and automatic single-instance fallback.
 
 ## AI usage log
 
